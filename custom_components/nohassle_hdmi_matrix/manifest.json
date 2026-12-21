@@ -1,11 +1,12 @@
 {
   "domain": "nohassle_hdmi_matrix",
   "name": "No Hassle AV HDMI Matrix",
+  "codeowners": ["@IDmedia"],
+  "config_flow": true,
   "documentation": "https://github.com/IDmedia/hass-nohassle_hdmi_matrix",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/IDmedia/hass-nohassle_hdmi_matrix/issues",
   "requirements": [],
-  "dependencies": [],
-  "version": "1.0.1",
-  "codeowners": [
-    "@IDmedia"
-  ]
+  "version": "2.0.0"
 }

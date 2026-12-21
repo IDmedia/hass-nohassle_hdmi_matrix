@@ -1,5 +1,5 @@
 {
   "name": "No Hassle AV HDMI Matrix",
-  "domains": ["media_player"],
-  "render_readme": true
+  "render_readme": true,
+  "homeassistant": "2025.6.0"
 }

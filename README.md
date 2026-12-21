@@ -10,58 +10,29 @@ The nohassle_hdmi_matrix platform allows you to control [No Hassle AV 8x8 HDMI M
 3. Restart Home Assistant
 
 ## Configuration
-| Key | Default | Required | Description
-| --- | --- | --- | ---
-| host | 127.0.0.1 | no | The ip of your hdmi matrix.
-| zones |   | yes | This is the list of zones available. Valid zones are 1, 2, 3, 4, 5, 6, 7, 8. Each zone must have a name assigned to it.
-| sources |   | yes | The list of sources available. Valid source numbers are 1, 2, 3, 4, 5, 6, 7, 8. Each source number corresponds to the input number on the Blackbird matrix switch. Similar to zones, each source must have a name assigned to it.
+Go to **Settings > Devices & services > Add integration** and pick **No Hassle AV HDMI Matrix**. Enter the IP address of the matrix, then name the outputs (zones) and inputs (sources) you use. Leave the others empty.
 
-## Example
-Add the following to your `configuration.yaml`:
-```
-media_player:
-  - platform: nohassle_hdmi_matrix
-    host: 192.168.1.168
-    zones:
-      1:
-        name: Main TV Source
-      2:
-        name: Second TV Source
-      3:
-        name: Third TV Source
-    sources:
-      1:
-        name: PC A
-      2:
-        name: PC B
-      3:
-        name: PlayStation 4
-      4:
-        name: Xbox 360
-      5:
-        name: Nintendo Switch
-      6:
-        name: Wii U
-      7:
-        name: Nintendo 64
-      8:
-        name: Nintendo Gamecube
-```
+Each zone becomes its own device with a media player, named after the zone (for example `media_player.main_tv_source`). Click **Configure** on the integration to rename, add or remove zones and sources. Use **Reconfigure** to change the IP address.
+
+## Migrating from YAML
+You don't need to do anything right away. On the next restart, your `media_player: - platform: nohassle_hdmi_matrix` setup is imported into the UI with the same zone and source names, and the zones keep their entity ids. Then remove the YAML entry and restart to clear the repair notice.
 
 ## Usage
-Change input by using `hdmi_matrix_set_zone`:
+Pick a source with the standard `media_player.select_source` action:
 ```
-media_player.hdmi_matrix_set_zone
-entity_id: media_player.main_tv_source
-source: Xbox 360
+action: media_player.select_source
+target:
+  entity_id: media_player.main_tv_source
+data:
+  source: Xbox 360
 ```
 
-Call it from the "Developer Tools->Service" tab (or any script):
+The old `media_player.hdmi_matrix_set_zone` action still works, so existing scripts and cards don't break:
 ```
-service: media_player.hdmi_matrix_set_zone
+action: media_player.hdmi_matrix_set_zone
 data:
   entity_id: media_player.main_tv_source
-  source: Kodi
+  source: Xbox 360
 ```
 
 Lovelace example:

@@ -1,0 +1,85 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to the HDMI matrix",
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "IP address of the matrix's web interface."
+        }
+      },
+      "names": {
+        "title": "Name the zones and sources",
+        "description": "Give a name to each output (zone) you want to control and each input (source) you want to pick from. Leave the others empty.",
+        "data": {
+          "zone_1": "Output (zone) 1",
+          "zone_2": "Output (zone) 2",
+          "zone_3": "Output (zone) 3",
+          "zone_4": "Output (zone) 4",
+          "zone_5": "Output (zone) 5",
+          "zone_6": "Output (zone) 6",
+          "zone_7": "Output (zone) 7",
+          "zone_8": "Output (zone) 8",
+          "source_1": "Input (source) 1",
+          "source_2": "Input (source) 2",
+          "source_3": "Input (source) 3",
+          "source_4": "Input (source) 4",
+          "source_5": "Input (source) 5",
+          "source_6": "Input (source) 6",
+          "source_7": "Input (source) 7",
+          "source_8": "Input (source) 8"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure the HDMI matrix",
+        "data": {
+          "host": "Host"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the HDMI matrix.",
+      "names_required": "Name at least one zone and one source."
+    },
+    "abort": {
+      "already_configured": "This matrix is already configured.",
+      "reconfigure_successful": "The matrix was reconfigured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Zones and sources",
+        "description": "Rename, add or remove zones (outputs) and sources (inputs). An empty field removes it.",
+        "data": {
+          "zone_1": "Output (zone) 1",
+          "zone_2": "Output (zone) 2",
+          "zone_3": "Output (zone) 3",
+          "zone_4": "Output (zone) 4",
+          "zone_5": "Output (zone) 5",
+          "zone_6": "Output (zone) 6",
+          "zone_7": "Output (zone) 7",
+          "zone_8": "Output (zone) 8",
+          "source_1": "Input (source) 1",
+          "source_2": "Input (source) 2",
+          "source_3": "Input (source) 3",
+          "source_4": "Input (source) 4",
+          "source_5": "Input (source) 5",
+          "source_6": "Input (source) 6",
+          "source_7": "Input (source) 7",
+          "source_8": "Input (source) 8"
+        }
+      }
+    },
+    "error": {
+      "names_required": "Name at least one zone and one source."
+    }
+  },
+  "exceptions": {
+    "invalid_source": {
+      "message": "{source} is not a source of this matrix."
+    }
+  }
+}

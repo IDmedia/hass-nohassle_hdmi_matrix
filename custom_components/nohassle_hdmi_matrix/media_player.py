@@ -1,228 +1,173 @@
-"""Support for interfacing with HDMI Matrix."""
-import json
+"""Media player entities (one per zone) of the HDMI matrix."""
+
+from __future__ import annotations
+
 import logging
-import datetime
-import urllib.request
-import voluptuous as vol
 
 from homeassistant.components.media_player import (
-    MediaPlayerEntity, MediaPlayerEntityFeature, PLATFORM_SCHEMA)
-from homeassistant.components.media_player.const import (
-    DOMAIN )
-from homeassistant.const import (
-    ATTR_ENTITY_ID, CONF_HOST, CONF_NAME, CONF_TYPE, STATE_OFF,
-    STATE_ON)
-import homeassistant.helpers.config_validation as cv
+    PLATFORM_SCHEMA as MEDIA_PLAYER_PLATFORM_SCHEMA,
+    MediaPlayerEntity,
+    MediaPlayerEntityFeature,
+    MediaPlayerState,
+)
+from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.const import CONF_HOST, CONF_NAME
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+import voluptuous as vol
+
+from .api import MatrixError
+from .const import CONF_SOURCES, CONF_ZONES, DOMAIN, MAX_PORTS
+from .coordinator import MatrixConfigEntry, MatrixCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-SUPPORT_HDMIMATRIX = MediaPlayerEntityFeature.SELECT_SOURCE
+MANUFACTURER = "No Hassle AV"
+MODEL = "HDMI Matrix"
 
-MEDIA_PLAYER_SCHEMA = vol.Schema({
-    ATTR_ENTITY_ID: cv.comp_entity_ids,
-})
+PORT_IDS = vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_PORTS))
+NAME_SCHEMA = vol.Schema({vol.Required(CONF_NAME): cv.string})
 
-
-ZONE_SCHEMA = vol.Schema({
-    vol.Required(CONF_NAME): cv.string,
-})
-
-SOURCE_SCHEMA = vol.Schema({
-    vol.Required(CONF_NAME): cv.string,
-})
-
-CONF_ZONES = 'zones'
-CONF_SOURCES = 'sources'
-
-DATA_HDMIMATRIX = 'hdmi_matrix'
-
-SERVICE_SETZONE = 'hdmi_matrix_set_zone'
-ATTR_SOURCE = 'source'
-
-SERVICE_SETZONE_SCHEMA = MEDIA_PLAYER_SCHEMA.extend({
-    vol.Required(ATTR_SOURCE): cv.string
-})
-
-# Valid zone ids: 1-8
-ZONE_IDS = vol.All(vol.Coerce(int), vol.Range(min=1, max=8))
-
-# Valid source ids: 1-8
-SOURCE_IDS = vol.All(vol.Coerce(int), vol.Range(min=1, max=8))
-
-PLATFORM_SCHEMA = vol.All(
-    cv.has_at_least_one_key(CONF_HOST),
-    PLATFORM_SCHEMA.extend({
-        vol.Exclusive(CONF_HOST, CONF_TYPE): cv.string,
-        vol.Required(CONF_ZONES): vol.Schema({ZONE_IDS: ZONE_SCHEMA}),
-        vol.Required(CONF_SOURCES): vol.Schema({SOURCE_IDS: SOURCE_SCHEMA}),
-    }))
-
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Set up the HDMI Matrix platform."""
-    
-    if DATA_HDMIMATRIX not in hass.data:
-        hass.data[DATA_HDMIMATRIX] = {}
-
-    host = config.get(CONF_HOST)
-
-    api_mode = None
-    connection = None
-    if host is not None:
-
-        # Firmware mode 1
-        if not api_mode:
-            try:
-                with urllib.request.urlopen(f'http://{host}/AutoGetAllData', timeout=5) as r:
-                    if r.getcode() == 200:  
-                        api_mode = 1
-            except:
-                pass
-
-        # Firmware mode 2
-        if not api_mode:
-            try:
-                with urllib.request.urlopen(f'http://{host}/cgi-bin/submit?cmd=getpage2!', timeout=5) as r:
-                    if r.getcode() == 200:  
-                        api_mode = 2
-            except:
-                pass
-        
-        if api_mode:
-            connection = host
-        else:
-            _LOGGER.error('Error connecting to the HDMI Matrix')
-
-    sources = {source_id: extra[CONF_NAME] for source_id, extra
-               in config[CONF_SOURCES].items()}
-
-    devices = []
-    for zone_id, extra in config[CONF_ZONES].items():
-        _LOGGER.info('Adding zone %d - %s', zone_id, extra[CONF_NAME])
-        unique_id = f'{connection}-{zone_id}'
-        device = HDMIMatrixZone(connection, api_mode, sources, zone_id, extra[CONF_NAME])
-        hass.data[DATA_HDMIMATRIX][unique_id] = device
-        devices.append(device)
-
-    add_entities(devices, True)
-
-    def service_handle(service):
-        """Handle for services."""
-        entity_ids = service.data.get(ATTR_ENTITY_ID)
-        source = service.data.get(ATTR_SOURCE)
-        if entity_ids:
-            devices = [device for device in hass.data[DATA_HDMIMATRIX].values()
-                       if device.entity_id in entity_ids]
-        else:
-            devices = hass.data[DATA_HDMIMATRIX].values()
-
-        for device in devices:
-            if service.service == SERVICE_SETZONE:
-                device.select_source(source)
-
-    hass.services.register(DOMAIN, SERVICE_SETZONE, service_handle,
-                           schema=SERVICE_SETZONE_SCHEMA)
+# Only used to import a YAML setup into a config entry.
+PLATFORM_SCHEMA = MEDIA_PLAYER_PLATFORM_SCHEMA.extend(
+    {
+        vol.Required(CONF_HOST): cv.string,
+        vol.Required(CONF_ZONES): vol.Schema({PORT_IDS: NAME_SCHEMA}),
+        vol.Required(CONF_SOURCES): vol.Schema({PORT_IDS: NAME_SCHEMA}),
+    }
+)
 
 
-class HDMIMatrixZone(MediaPlayerEntity):
-    """Representation of a HDMI matrix zone."""
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
+    """Import a YAML setup into a config entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
+    )
+    if (
+        result["type"] is FlowResultType.CREATE_ENTRY
+        or result.get("reason") == "already_configured"
+    ):
+        ir.async_create_issue(
+            hass,
+            HOMEASSISTANT_DOMAIN,
+            f"deprecated_yaml_{DOMAIN}",
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="deprecated_yaml",
+            translation_placeholders={
+                "domain": DOMAIN,
+                "integration_title": "No Hassle AV HDMI Matrix",
+            },
+        )
+    else:
+        _LOGGER.warning("Could not import the YAML setup of %s: %s", DOMAIN, result)
 
-    def __init__(self, hdmi_host, api_mode, sources, zone_id, zone_name):
-        """Initialize new zone."""
-        self._hdmi_host = hdmi_host
-        self._api_mode = api_mode
-        # dict source_id -> source name
-        self._source_id_name = sources
-        # dict source name -> source_id
-        self._source_name_id = {v: k for k, v in sources.items()}
-        # ordered list of all source names
-        self._source_names = sorted(self._source_name_id.keys(),
-                                    key=lambda v: self._source_name_id[v])
-        self._zone_id = zone_id
-        self._name = zone_name
-        self._state = None
-        self._source = None
 
-    def update(self):
-        """Retrieve latest state."""
-        if self._api_mode == 1:
-            try:
-                with urllib.request.urlopen(f'http://{self._hdmi_host}/AutoGetAllData', timeout=5) as response:
-                    response = response.read().decode('utf-8')
-                    inputs = response[-16:-1].split('&')
-                    states = [(int(i) + 1) for i in inputs]
-                    state = states[self._zone_id - 1]
-            except:
-                self._state = STATE_OFF
-                state = None
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: MatrixConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up one media player per zone."""
+    coordinator = entry.runtime_data
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        manufacturer=MANUFACTURER,
+        model=MODEL,
+        name=entry.title,
+        configuration_url=f"http://{coordinator.client.host}",
+    )
+    sources = {int(k): v for k, v in entry.options[CONF_SOURCES].items()}
+    entities = [
+        HdmiMatrixZone(coordinator, entry, int(zone), name, sources)
+        for zone, name in sorted(
+            entry.options[CONF_ZONES].items(), key=lambda i: int(i[0])
+        )
+    ]
+    coordinator.zone_entities = entities
+    async_add_entities(entities)
 
-        if self._api_mode == 2:
-            try:
-                urllib.request.urlopen(f'http://{self._hdmi_host}/cgi-bin/submit?cmd=getpage2!', timeout=5)
-                with urllib.request.urlopen(f'http://{self._hdmi_host}/cgi-bin/query', timeout=5) as response:
-                    response = response.read().decode('utf-8')
-                    r = json.loads(response)
-                    states = r['SwitchStatus']
-                    state = states[self._zone_id - 1]
-            except:
-                self._state = STATE_OFF
-                state = None
-                
-        if not state:
-            return
 
-        idx = state
-        self._state = STATE_ON
-        if idx in self._source_id_name:
-            self._source = self._source_id_name[idx]
-        else:
-            self._source = None
+class HdmiMatrixZone(CoordinatorEntity[MatrixCoordinator], MediaPlayerEntity):
+    """One output (zone) of the matrix."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
+    _attr_supported_features = MediaPlayerEntityFeature.SELECT_SOURCE
+
+    def __init__(
+        self,
+        coordinator: MatrixCoordinator,
+        entry: MatrixConfigEntry,
+        zone: int,
+        zone_name: str,
+        sources: dict[int, str],
+    ) -> None:
+        """Initialize the zone."""
+        super().__init__(coordinator)
+        self._zone = zone
+        self._sources = sources
+        self._source_ids = {name: port for port, name in sources.items()}
+        self._attr_source_list = [sources[port] for port in sorted(sources)]
+        self._attr_unique_id = f"{entry.entry_id}_zone_{zone}"
+        # Each zone is a device of its own, so its entity keeps the name (and
+        # entity id) it had in the YAML version.
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._attr_unique_id)},
+            name=zone_name,
+            manufacturer=MANUFACTURER,
+            model=f"{MODEL} output {zone}",
+            via_device=(DOMAIN, entry.entry_id),
+        )
 
     @property
-    def name(self):
-        """Return the name of the zone."""
-        return self._name
+    def state(self) -> MediaPlayerState:
+        """The zone is on while the matrix answers."""
+        return MediaPlayerState.ON
 
     @property
-    def state(self):
-        """Return the state of the zone."""
-        return self._state
+    def source(self) -> str | None:
+        """Return the source shown on this zone."""
+        return self._sources.get(self.coordinator.data.get(self._zone, 0))
 
     @property
-    def supported_features(self):
-        """Return flag of media commands that are supported."""
-        return SUPPORT_HDMIMATRIX
-
-    @property
-    def media_title(self):
+    def media_title(self) -> str | None:
         """Return the current source as media title."""
-        return self._source
+        return self.source
 
-    @property
-    def source(self):
-        """Return the current input source of the device."""
-        return self._source
-
-    @property
-    def source_list(self):
-        """List of available input sources."""
-        return self._source_names
-
-    def select_source(self, source):
-        """Set input source."""
-        if source not in self._source_name_id:
-            return
-        idx = self._source_name_id[source]
-        _LOGGER.debug('Setting zone %d source to %s', self._zone_id, idx)
-            
-        if self._api_mode == 1:
-            try:
-                urllib.request.urlopen(f'http://{self._hdmi_host}/@PORT{self._zone_id}={idx}.0', timeout=5)
-            except:
-                pass
-        
-        if self._api_mode == 2:
-            try:
-                flag = format(0xfb - (idx + self._zone_id), 'x')
-                urllib.request.urlopen(f'http://{self._hdmi_host}/cgi-bin/submit?cmd=hex(a5,5b,02,03,{idx:02},00,{self._zone_id:02},00,00,00,00,00,{flag})', timeout=5)
-            except:
-                pass
+    async def async_select_source(self, source: str) -> None:
+        """Show a source on this zone."""
+        if source not in self._source_ids:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_source",
+                translation_placeholders={"source": source},
+            )
+        port = self._source_ids[source]
+        try:
+            await self.coordinator.client.async_set_route(self._zone, port)
+        except MatrixError as err:
+            raise HomeAssistantError(f"Could not switch the matrix: {err}") from err
+        self.coordinator.async_set_updated_data(
+            {**self.coordinator.data, self._zone: port}
+        )
