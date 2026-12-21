@@ -11,8 +11,9 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nohassle_hdmi_matrix.const import DOMAIN
 
@@ -98,3 +99,63 @@ async def test_user_flow_and_options(hass: HomeAssistant, matrix) -> None:
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get("media_player.living_room").state == STATE_UNAVAILABLE
+
+
+async def test_one_device_for_all_zones(hass: HomeAssistant, matrix) -> None:
+    """All zones are media players of the one matrix device."""
+    assert await async_setup_component(hass, MP_DOMAIN, YAML)
+    await hass.async_block_till_done()
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert len(devices) == 1
+    entity_registry = er.async_get(hass)
+    for entity_id in ("media_player.main_tv_source", "media_player.second_tv_source"):
+        assert entity_registry.async_get(entity_id).device_id == devices[0].id
+    state = hass.states.get("media_player.main_tv_source")
+    assert state.name == "Main TV Source"
+    assert state.attributes["output"] == 1
+
+
+async def test_upgrade_from_device_per_zone(hass: HomeAssistant, matrix) -> None:
+    """Zone devices of 2.0.0 are removed; their entities keep their ids."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="HDMI Matrix (10.0.0.168)",
+        unique_id="10.0.0.168",
+        data={"host": "10.0.0.168"},
+        options={"zones": {"1": "Living room"}, "sources": {"1": "PC", "2": "Kodi"}},
+    )
+    entry.add_to_hass(hass)
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, entry.entry_id)}
+    )
+    zone_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{entry.entry_id}_zone_1")},
+        name="Living room",
+    )
+    entity_registry.async_get_or_create(
+        MP_DOMAIN,
+        DOMAIN,
+        f"{entry.entry_id}_zone_1",
+        config_entry=entry,
+        device_id=zone_device.id,
+        suggested_object_id="living_room",
+    )
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(zone_device.id) is None
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert len(devices) == 1
+    entity = entity_registry.async_get("media_player.living_room")
+    assert entity is not None
+    assert entity.device_id == devices[0].id
+    assert (
+        hass.states.get("media_player.living_room").attributes[ATTR_INPUT_SOURCE]
+        == "PC"
+    )

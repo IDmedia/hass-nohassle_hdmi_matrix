@@ -16,7 +16,14 @@ from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
 from .api import MatrixClient, MatrixError
-from .const import ATTR_SOURCE, CONF_ZONES, DOMAIN, SERVICE_SET_ZONE
+from .const import (
+    ATTR_SOURCE,
+    CONF_ZONES,
+    DOMAIN,
+    MANUFACTURER,
+    MODEL,
+    SERVICE_SET_ZONE,
+)
 from .coordinator import MatrixConfigEntry, MatrixCoordinator
 
 PLATFORMS = [Platform.MEDIA_PLAYER]
@@ -60,23 +67,42 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatrixConfigEntry) -> bo
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
-    _remove_unused_zones(hass, entry)
+    _async_setup_devices(hass, entry, client.host)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
-def _remove_unused_zones(hass: HomeAssistant, entry: MatrixConfigEntry) -> None:
-    """Remove the entities and devices of zones taken out in the options."""
+def _async_setup_devices(
+    hass: HomeAssistant, entry: MatrixConfigEntry, host: str
+) -> None:
+    """Create the matrix device and tidy up the registry.
+
+    All zones are entities of the one matrix device. Version 2.0.0 made a
+    device per zone; their entities are moved to the matrix device before
+    those devices are removed (removing a device also removes its entities).
+    Entities of zones taken out in the options are removed.
+    """
+    device_registry = dr.async_get(hass)
+    matrix = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        manufacturer=MANUFACTURER,
+        model=MODEL,
+        name=entry.title,
+        configuration_url=f"http://{host}",
+    )
+
     zones = {f"{entry.entry_id}_zone_{zone}" for zone in entry.options[CONF_ZONES]}
     entity_registry = er.async_get(hass)
     for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
         if entity.unique_id not in zones:
             entity_registry.async_remove(entity.entity_id)
-    device_registry = dr.async_get(hass)
+        elif entity.device_id != matrix.id:
+            entity_registry.async_update_entity(entity.entity_id, device_id=matrix.id)
+
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
-        ids = {i for d, i in device.identifiers if d == DOMAIN}
-        if any("_zone_" in i for i in ids) and not ids & zones:
+        if device.id != matrix.id:
             device_registry.async_update_device(
                 device.id, remove_config_entry_id=entry.entry_id
             )

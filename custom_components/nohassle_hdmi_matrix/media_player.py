@@ -17,7 +17,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
-    device_registry as dr,
     issue_registry as ir,
 )
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -34,9 +33,6 @@ from .const import CONF_SOURCES, CONF_ZONES, DOMAIN, MAX_PORTS
 from .coordinator import MatrixConfigEntry, MatrixCoordinator
 
 _LOGGER = logging.getLogger(__name__)
-
-MANUFACTURER = "No Hassle AV"
-MODEL = "HDMI Matrix"
 
 PORT_IDS = vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_PORTS))
 NAME_SCHEMA = vol.Schema({vol.Required(CONF_NAME): cv.string})
@@ -89,14 +85,6 @@ async def async_setup_entry(
 ) -> None:
     """Set up one media player per zone."""
     coordinator = entry.runtime_data
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, entry.entry_id)},
-        manufacturer=MANUFACTURER,
-        model=MODEL,
-        name=entry.title,
-        configuration_url=f"http://{coordinator.client.host}",
-    )
     sources = {int(k): v for k, v in entry.options[CONF_SOURCES].items()}
     entities = [
         HdmiMatrixZone(coordinator, entry, int(zone), name, sources)
@@ -111,8 +99,10 @@ async def async_setup_entry(
 class HdmiMatrixZone(CoordinatorEntity[MatrixCoordinator], MediaPlayerEntity):
     """One output (zone) of the matrix."""
 
-    _attr_has_entity_name = True
-    _attr_name = None
+    # The zone name is the whole name (e.g. "Living room TV"), as in the YAML
+    # version, rather than being added to the matrix name. This keeps the
+    # names and entity ids users already have.
+    _attr_has_entity_name = False
     _attr_supported_features = MediaPlayerEntityFeature.SELECT_SOURCE
 
     def __init__(
@@ -130,15 +120,9 @@ class HdmiMatrixZone(CoordinatorEntity[MatrixCoordinator], MediaPlayerEntity):
         self._source_ids = {name: port for port, name in sources.items()}
         self._attr_source_list = [sources[port] for port in sorted(sources)]
         self._attr_unique_id = f"{entry.entry_id}_zone_{zone}"
-        # Each zone is a device of its own, so its entity keeps the name (and
-        # entity id) it had in the YAML version.
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, self._attr_unique_id)},
-            name=zone_name,
-            manufacturer=MANUFACTURER,
-            model=f"{MODEL} output {zone}",
-            via_device=(DOMAIN, entry.entry_id),
-        )
+        self._attr_name = zone_name
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)})
+        self._attr_extra_state_attributes = {"output": zone}
 
     @property
     def state(self) -> MediaPlayerState:

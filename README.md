@@ -12,7 +12,7 @@ The nohassle_hdmi_matrix platform allows you to control [No Hassle AV 8x8 HDMI M
 ## Configuration
 Go to **Settings > Devices & services > Add integration** and pick **No Hassle AV HDMI Matrix**. Enter the IP address of the matrix, then name the outputs (zones) and inputs (sources) you use. Leave the others empty.
 
-Each zone becomes its own device with a media player, named after the zone (for example `media_player.main_tv_source`). Click **Configure** on the integration to rename, add or remove zones and sources. Use **Reconfigure** to change the IP address.
+The matrix is added as one device, with a media player per zone named after the zone (for example `media_player.main_tv_source`). The `output` attribute shows which output a zone is. Click **Configure** on the integration to rename, add or remove zones and sources. Use **Reconfigure** to change the IP address.
 
 ## Migrating from YAML
 You don't need to do anything right away. On the next restart, your `media_player: - platform: nohassle_hdmi_matrix` setup is imported into the UI with the same zone and source names, and the zones keep their entity ids. Then remove the YAML entry and restart to clear the repair notice.
