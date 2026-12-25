@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from custom_components.nohassle_hdmi_matrix.api import MatrixError
+from custom_components.nohassle_hdmi_matrix.api import MatrixError, MatrixNoReplyError
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +23,8 @@ class FakeMatrix:
     def __init__(self) -> None:
         self.routes = [0, 1, 2, 0, 0, 0, 0, 0]  # 0-based inputs per output
         self.online = True
+        self.ignore_commands = False
+        self.replies_to_commands = False
 
     async def get(self, client, path: str) -> str:
         if not self.online:
@@ -30,7 +32,11 @@ class FakeMatrix:
         if path == "/AutoGetAllData":
             return "data=" + "&".join(str(r) for r in self.routes) + ";"
         if match := re.fullmatch(r"/@PORT(\d)=(\d)\.0", path):
-            self.routes[int(match[1]) - 1] = int(match[2]) - 1
+            if not self.ignore_commands:
+                self.routes[int(match[1]) - 1] = int(match[2]) - 1
+            if not self.replies_to_commands:
+                # Real matrices hang up without a reply.
+                raise MatrixNoReplyError("no reply")
             return "ok"
         raise MatrixError("404")
 
